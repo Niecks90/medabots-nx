@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MedabotsRokushoRecomp VERSION 0.2.0 LANGUAGES C CXX)
+project(MedabotsRokushoRecomp VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -127,8 +127,32 @@ add_executable(MedabotsRokushoRecomp
 )
 
 file(GLOB GENERATED_GAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/generated/*.cpp")
+foreach(_stub_check
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/dispatch_stub.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated_expansion/dispatch_stub.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/dispatch_stub.cpp")
+    if(EXISTS "${_stub_check}")
+        message(FATAL_ERROR "Forbidden dispatch_stub.cpp found at ${_stub_check}. Remove stubs and run ./generator.sh.")
+    endif()
+endforeach()
 message(STATUS "Building with generated game sources")
 target_sources(MedabotsRokushoRecomp PRIVATE ${GENERATED_GAME_SOURCES})
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated_expansion/expansion_dispatch_table.cpp")
+    file(GLOB GENERATED_EXPANSION_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/generated_expansion/*.cpp")
+    message(STATUS "Building with generated Expansion sources (Triple Edition)")
+    target_sources(MedabotsRokushoRecomp PRIVATE ${GENERATED_EXPANSION_SOURCES})
+    target_include_directories(MedabotsRokushoRecomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated_expansion")
+    target_compile_definitions(MedabotsRokushoRecomp PRIVATE MEDABOTS_HAS_EXPANSION=1)
+    set(EXPANSION_RECOMPILED_SOURCES ${GENERATED_EXPANSION_SOURCES})
+    list(FILTER EXPANSION_RECOMPILED_SOURCES INCLUDE REGEX "expansion_recompiled_[0-9]+\\.cpp$")
+    if(EXPANSION_RECOMPILED_SOURCES)
+        set_source_files_properties(${EXPANSION_RECOMPILED_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "-${MEDABOTS_GENERATED_OPTIMIZATION};-g0")
+    endif()
+else()
+    message(STATUS "generated_expansion/ not found — building Dual Edition (Rokusho + Metabee) with Expansion pipeline ready")
+endif()
 
 target_include_directories(MedabotsRokushoRecomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 
@@ -207,7 +231,7 @@ if(NINTENDO_SWITCH OR __SWITCH__ OR SWITCH)
     endif()
 
     add_custom_command(TARGET MedabotsRokushoRecomp POST_BUILD
-        COMMAND nacptool --create "Medabots NX" "Niecks90" "0.2.0" $<TARGET_FILE_DIR:MedabotsRokushoRecomp>/medabots_nx.nacp
+        COMMAND nacptool --create "Medabots NX" "Niecks90" "0.3.0" $<TARGET_FILE_DIR:MedabotsRokushoRecomp>/medabots_nx.nacp
         COMMAND elf2nro $<TARGET_FILE:MedabotsRokushoRecomp> $<TARGET_FILE_DIR:MedabotsRokushoRecomp>/medabots_nx.nro --nacp=$<TARGET_FILE_DIR:MedabotsRokushoRecomp>/medabots_nx.nacp --icon=${CMAKE_CURRENT_SOURCE_DIR}/switch/icon.png --romfsdir=${MEDABOTS_ROMFS_DIR}
         COMMENT "Generating medabots_nx.nro"
     )

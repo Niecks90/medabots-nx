@@ -9,6 +9,10 @@ generated/*.c
 generated/*.cpp
 generated/*.h
 generated/*.json
+generated_expansion/*.c
+generated_expansion/*.cpp
+generated_expansion/*.h
+generated_expansion/*.json
 build/
 build-*/
 release-stage/
@@ -18,6 +22,7 @@ saves/
 *.srm
 *.zip
 TASK.md
+TASK_V030.md
 *.exe
 *.dll
 *.pdb
@@ -38,3 +43,4 @@ __pycache__/
 symbols/mksc_readelf_*.txt
 symbols/mksc.map
 release_package/
+expansion_src/

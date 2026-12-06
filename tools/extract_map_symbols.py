@@ -34,7 +34,7 @@ def extract_symbols_from_elf_and_map(elf_path, map_path):
     funcs = {}       # addr -> (mode, name)
     data_syms = {}   # addr -> (region, size, name)
 
-    if readelf_bin and elf_path.exists():
+    if readelf_bin and elf_path is not None and elf_path.exists():
         print(f"[extract_map_symbols] Using readelf: {readelf_bin} on {elf_path.name}")
         output = subprocess.check_output([readelf_bin, "-s", "-W", str(elf_path)], text=True)
         for line in output.splitlines():
@@ -385,6 +385,186 @@ note = "Thumb entry for serial transfer handler in IWRAM"
     print(f"[extract_map_symbols] Metabee extraction complete ({len(funcs)} funcs, {len(data_syms)} data syms).")
     return True
 
+def find_expansion_artifacts(root_dir):
+    # 1. Highest-numbered expansion_src/build/scratch/decomp_hp*/medabots_rokusho.gba
+    scratch_dir = root_dir / "expansion_src" / "build" / "scratch"
+    if scratch_dir.is_dir():
+        hp_dirs = []
+        for d in scratch_dir.glob("decomp_hp*"):
+            m = re.fullmatch(r"decomp_hp(\d+)", d.name)
+            if m and d.is_dir() and (d / "medabots_rokusho.gba").exists():
+                hp_dirs.append((int(m.group(1)), d))
+        if hp_dirs:
+            hp_dirs.sort(key=lambda x: x[0], reverse=True)
+            d = hp_dirs[0][1]
+            rom_path = d / "medabots_rokusho.gba"
+            map_path = d / "medabots_rokusho.map"
+            if not map_path.exists():
+                map_path = d / "base" / "medabots_rokusho.map"
+            elf_path = d / "medabots_rokusho.elf"
+            return rom_path, (map_path if map_path.exists() else None), (elf_path if elf_path.exists() else None)
+
+    # 2. User-placed pre-patched expansion.gba in repo root or expansion_src/
+    for candidate_rom in [root_dir / "expansion.gba", root_dir / "expansion_src" / "expansion.gba"]:
+        if candidate_rom.exists():
+            map_path = candidate_rom.with_suffix(".map")
+            if not map_path.exists():
+                alt_map = root_dir / "symbols" / "expansion" / "expansion.map"
+                map_path = alt_map if alt_map.exists() else None
+            elf_path = candidate_rom.with_suffix(".elf")
+            return candidate_rom, map_path, (elf_path if elf_path.exists() else None)
+
+    return None, None, None
+
+
+def extract_expansion(root_dir):
+    rom_path, map_path, elf_path = find_expansion_artifacts(root_dir)
+    if not rom_path:
+        print("[extract_map_symbols] Skipping Expansion (no expansion_src/build/scratch/decomp_hp* or expansion.gba found)")
+        return False
+
+    symbols_dir = root_dir / "symbols" / "expansion"
+    symbols_dir.mkdir(parents=True, exist_ok=True)
+    exp_symbols_path = symbols_dir / "expansion_symbols.tsv"
+    exp_data_symbols_path = symbols_dir / "expansion_data_symbols.tsv"
+
+    if map_path and map_path.exists():
+        print(f"[extract_map_symbols] Processing Expansion ({map_path})...")
+        _, funcs, data_syms = extract_symbols_from_elf_and_map(elf_path, map_path)
+        with open(exp_symbols_path, "w", encoding="utf-8") as f:
+            f.write("# addr\tmode\tname\n")
+            for addr in sorted(funcs.keys()):
+                mode, name = funcs[addr]
+                f.write(f"0x{addr:08X}\t{mode}\t{name}\n")
+        with open(exp_data_symbols_path, "w", encoding="utf-8") as f:
+            f.write("# addr\tregion\tsize\tname\n")
+            for addr in sorted(data_syms.keys()):
+                region, size, name = data_syms[addr]
+                f.write(f"0x{addr:08X}\t{region}\t0x{size:X}\t{name}\n")
+        print(f"[extract_map_symbols] Expansion symbol extraction complete ({len(funcs)} funcs, {len(data_syms)} data syms).")
+    elif exp_symbols_path.exists():
+        print(f"[extract_map_symbols] Using existing {exp_symbols_path} (no .map file beside {rom_path.name}).")
+    else:
+        print(f"[extract_map_symbols] Warning: {rom_path} found without .map; writing empty symbol TSVs for Expansion.")
+        exp_symbols_path.write_text("# addr\tmode\tname\n", encoding="utf-8")
+        exp_data_symbols_path.write_text("# addr\tregion\tsize\tname\n", encoding="utf-8")
+
+    with open(rom_path, "rb") as f:
+        rom_bytes = f.read()
+    rom_sha1 = hashlib.sha1(rom_bytes).hexdigest()
+    rom_md5 = hashlib.md5(rom_bytes).hexdigest()
+    rom_size = len(rom_bytes)
+    aot_end = 0x08000000 + rom_size
+
+    # Update central Expansion SHA-1 header for src/main.cpp
+    sha1_hdr = root_dir / "src" / "expansion_sha1.h"
+    sha1_hdr.write_text(
+        "#pragma once\n"
+        "// Auto-updated by tools/extract_map_symbols.py when an Expansion ROM is processed.\n"
+        f'constexpr const char* kExpansionSha1 = "{rom_sha1}";\n'
+        f"constexpr size_t kExpansionRomSize = {rom_size}u;\n",
+        encoding="utf-8",
+    )
+
+    game_toml_path = root_dir / "game_expansion.toml"
+    with open(game_toml_path, "w", encoding="utf-8") as f:
+        f.write(f"""# Medabots: Rokusho Expansion static recompilation config
+# Auto-generated by tools/extract_map_symbols.py
+
+[game]
+name = "Medabots: Rokusho Expansion"
+short_name = "medabots_expansion"
+
+[program]
+name = "Medabots: Rokusho Expansion"
+id = "A9BE"
+load_address = 0x08000000
+size = {rom_size:#010x}
+entry_pc = 0x08000000
+speculative_literal_harvest = false
+aot_scan_start = 0x08000000
+aot_scan_end = {aot_end:#010x}
+static_resume_all = true
+codegen_shards = 64
+
+[identity]
+sha1 = "{rom_sha1}"
+md5 = "{rom_md5}"
+
+[bios]
+path = "gbarecomp/bios/gba_bios.bin"
+sha1 = "300c20df6731a33952ded8c436f7f186d25d3492"
+hle = false
+
+[rom]
+path = "{rom_path}"
+sha1 = "{rom_sha1}"
+
+[save]
+type = "eeprom"
+size = 8192
+path = "save/expansion.sav"
+
+[runtime]
+debug_port = 19872
+window_title = "MedabotsExpansionRecomp"
+
+[video]
+internal_resolution = 1
+screen = "frontlit"
+widescreen = 0
+sharp_filter = true
+affine_filter = true
+
+[audio]
+shadow = false
+
+# Startup IRQ handler copied from ROM to IWRAM
+[[code_copy]]
+runtime_start = 0x03001C10
+source_start = 0x08000104
+size = 0x00000114
+name = "irq_dispatch_arm_iwram"
+note = "ARM IRQ dispatch handler in IWRAM"
+
+[[extra_func]]
+addr = 0x03001C10
+mode = "arm"
+name = "irq_dispatch_arm_iwram_entry"
+note = "ARM entry for IRQ dispatch handler in IWRAM"
+
+# Link buffer swap copied to IWRAM
+[[code_copy]]
+runtime_start = 0x03005250
+source_start = 0x08000218
+size = 0x00000040
+name = "link_buffer_swap_arm_iwram"
+note = "ARM link buffer swap in IWRAM"
+
+[[extra_func]]
+addr = 0x03005250
+mode = "arm"
+name = "link_buffer_swap_arm_iwram_entry"
+note = "ARM entry for link buffer swap in IWRAM"
+
+# Serial multiplayer transfer handler copied to IWRAM
+[[code_copy]]
+runtime_start = 0x03005050
+source_start = 0x08002448
+size = 0x000000FC
+name = "serial_multiplayer_transfer_handler_iwram"
+note = "Thumb serial transfer handler in IWRAM"
+
+[[extra_func]]
+addr = 0x03005050
+mode = "thumb"
+name = "serial_multiplayer_transfer_handler_iwram_entry"
+note = "Thumb entry for serial transfer handler in IWRAM"
+""")
+    print(f"[extract_map_symbols] Expansion config written to {game_toml_path} (SHA-1: {rom_sha1}, size: {rom_size} bytes).")
+    return True
+
+
 def main():
     root_dir = Path(__file__).resolve().parents[1]
     target = sys.argv[1].lower() if len(sys.argv) > 1 else "all"
@@ -393,6 +573,8 @@ def main():
         extract_rokusho(root_dir)
     if target in ("all", "metabee"):
         extract_metabee(root_dir)
+    if target in ("all", "expansion"):
+        extract_expansion(root_dir)
 
 if __name__ == "__main__":
     main()

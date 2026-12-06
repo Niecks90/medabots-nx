@@ -261,3 +261,55 @@ void web_notify_storage_write(WebStorageWrite kind, bool ok);
 #endif
 
 }  // namespace gbarecomp
+
+#if defined(__SWITCH__)
+extern "C" {
+
+enum MedabotsAspectMode {
+    MEDABOTS_ASPECT_PIXEL_PERFECT = 0, // 240x160 integer scale (960x640 on 720p)
+    MEDABOTS_ASPECT_FULL_HEIGHT   = 1, // 3:2 full height (1080x720 on 720p)
+    MEDABOTS_ASPECT_CLASSIC_4_3   = 2, // 4:3 full height (960x720 on 720p)
+    MEDABOTS_ASPECT_STRETCH_16_9  = 3  // 16:9 full screen (1280x720)
+};
+
+enum MedabotsVideoFilter {
+    MEDABOTS_FILTER_NEAREST  = 0,
+    MEDABOTS_FILTER_BILINEAR = 1,
+    MEDABOTS_FILTER_SHARP4X  = 2,
+    MEDABOTS_FILTER_LCD_GRID = 3
+};
+
+struct MedabotsQolConfig {
+    int aspect_mode;           // MedabotsAspectMode (default 0: Pixel-Perfect 3:2)
+    int video_filter;          // MedabotsVideoFilter (default 0: Nearest)
+    int color_correction;      // 0 = Off (Raw), 1 = On (GBA LCD)
+    int fast_forward_speed;    // 1 = 1x (Normal), 2 = 2x, 3 = 3x
+    int show_fps;              // 0 or 1
+    int vsync;                 // 0 or 1 (default 0)
+    int uncapped;              // 0 or 1
+    int cpu_boost;             // 0=Balanced, 1=Medium, 2=High
+    int audio_enabled;         // 0 or 1 (default 1)
+    int can_switch_game;       // 1 if 2+ valid ROMs are present
+    int reset_requested;       // set to 1 to trigger game reset
+    int switch_game_requested; // set to 1 to return to Boot Selector
+    char config_path[256];
+    char savestate_dir[256];
+    void (*save_config_fn)(void);
+};
+
+extern MedabotsQolConfig g_medabots_qol;
+
+struct MedabotsBootEntry {
+    int version_id;
+    const char* title;
+    const char* subtitle;
+    const char* rom_path;
+    int has_save;
+};
+
+// Displays the controller-driven Boot Version Selector when 2+ ROMs are present.
+// Returns the selected index (0..count-1), or -1 if the user chose to exit.
+int medabots_run_boot_selector(const MedabotsBootEntry* entries, int count, int initial_index);
+
+}  // extern "C"
+#endif

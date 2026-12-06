@@ -16,6 +16,14 @@ if [ -d "decomp_metabee" ]; then
     (cd decomp_metabee && python3 tools/build.py)
 fi
 
+echo "=== [2b/5] Checking Medabots: Rokusho Expansion ROM ==="
+if [ -d "expansion_src" ] && [ -d "expansion_src/roms" ] && [ -n "$(ls -A expansion_src/roms/*.gba 2>/dev/null || true)" ]; then
+    if [ ! -f "expansion_src/medabots.config.json" ]; then
+        (cd expansion_src && python3 tools/setup.py)
+    fi
+    (cd expansion_src && python3 tools/decomp_build.py)
+fi
+
 echo "=== [3/5] Extracting symbols and generating configs ==="
 python3 tools/extract_map_symbols.py all
 
@@ -28,8 +36,8 @@ if [ ! -f "build_host/gba_recompile" ]; then
     cmake --build build_host --target gba_recompile -j"$(nproc)"
 fi
 
-echo "=== [5/5] Running gba_recompile for Rokusho & Metabee ==="
-mkdir -p generated
+echo "=== [5/5] Running gba_recompile for Rokusho, Metabee & Expansion ==="
+mkdir -p generated generated_expansion
 
 if [ -f "decomp/medabots_rokusho.gba" ]; then
     echo "--- Recompiling Rokusho ---"
@@ -64,4 +72,26 @@ elif [ -f "decomp_metabee/build/medabots.gba" ]; then
         --max-functions 65536
 fi
 
-echo "Recompilation complete. Generated shards are in generated/."
+EXPANSION_ROM=""
+if [ -d "expansion_src/build/scratch" ]; then
+    EXPANSION_ROM="$(ls -1t expansion_src/build/scratch/decomp_hp*/medabots_rokusho.gba 2>/dev/null | head -n 1 || true)"
+fi
+if [ -z "$EXPANSION_ROM" ] && [ -f "expansion.gba" ]; then
+    EXPANSION_ROM="expansion.gba"
+elif [ -z "$EXPANSION_ROM" ] && [ -f "expansion_src/expansion.gba" ]; then
+    EXPANSION_ROM="expansion_src/expansion.gba"
+fi
+
+if [ -n "$EXPANSION_ROM" ] && [ -f "game_expansion.toml" ]; then
+    echo "--- Recompiling Expansion ($EXPANSION_ROM) ---"
+    ./build_host/gba_recompile \
+        --rom "$EXPANSION_ROM" \
+        --config game_expansion.toml \
+        --symbols symbols/expansion/expansion_symbols.tsv \
+        --data-symbols symbols/expansion/expansion_data_symbols.tsv \
+        --output-prefix expansion_ \
+        --out generated_expansion \
+        --max-functions 65536
+fi
+
+echo "Recompilation complete. Generated shards are in generated/ and generated_expansion/."
